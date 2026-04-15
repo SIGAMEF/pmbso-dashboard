@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>PMBSO 2027-2029 | Seguimiento de Cumplimiento</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@300;400;500;600;700;800&family=Barlow+Condensed:wght@400;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+
+<!-- ── LOADING OVERLAY ─────────────────────────────────────── -->
+<div class="loading-overlay" id="loading-overlay">
+  <div class="loading-box">
+    <div class="loading-spinner"></div>
+    <p id="loading-msg">Cargando datos...</p>
+  </div>
+</div>
+
+<!-- ── HEADER ONPE-STYLE ───────────────────────────────────── -->
+<header>
+  <div class="header-top">
+    <div class="header-logo">
+      <div class="logo-icon">📊</div>
+      <div class="logo-text">
+        <strong>MEF · DGPP</strong>
+        <span>Sistema de Seguimiento</span>
+      </div>
+    </div>
+
+    <div class="header-title">
+      <h1>RESULTADOS DE CUMPLIMIENTO DE LA PMBSO 2027-2029</h1>
+      <p>Año Fiscal 2026 &nbsp;·&nbsp; Actualizado al <span id="ts">—</span></p>
+    </div>
+
+    <div class="header-right">
+      <div class="header-badge">Año Fiscal 2026</div>
+      <div style="opacity:0.4;font-size:11px">v2.0</div>
+    </div>
+  </div>
+
+  <nav>
+    <button class="nav-btn active" data-vista="resumen">
+      <span class="nav-icon">📊</span> Resumen General
+    </button>
+    <button class="nav-btn" data-vista="mapa">
+      <span class="nav-icon">🗺️</span> Vista por Región
+    </button>
+    <button class="nav-btn" data-vista="detalle">
+      <span class="nav-icon">📋</span> Detalle por UE
+    </button>
+    <button class="nav-btn" data-vista="busqueda">
+      <span class="nav-icon">🔍</span> Buscar UE
+    </button>
+  </nav>
+</header>
+
+<!-- ── MAIN ─────────────────────────────────────────────────── -->
+<main>
+
+  <!-- ════════════════════════════════════════════════════════
+       VISTA: RESUMEN — Estilo ONPE con barras verticales
+  ═══════════════════════════════════════════════════════════ -->
+  <div class="vista active" id="vista-resumen">
+
+    <!-- Métricas top -->
+    <div class="metricas-grid">
+      <div class="metrica-card fade-up">
+        <div class="metrica-icon">🏛️</div>
+        <div class="metrica-info">
+          <div class="metrica-valor" id="metrica-total-ue">—</div>
+          <div class="metrica-label">Total Unidades Ejecutoras</div>
+        </div>
+      </div>
+      <div class="metrica-card verde fade-up">
+        <div class="metrica-icon">🏆</div>
+        <div class="metrica-info">
+          <div class="metrica-valor" id="metrica-cierre-total">—</div>
+          <div class="metrica-label">Con Cierre Total</div>
+        </div>
+      </div>
+      <div class="metrica-card naranja fade-up">
+        <div class="metrica-icon">📦</div>
+        <div class="metrica-info">
+          <div class="metrica-valor" id="metrica-total-items">—</div>
+          <div class="metrica-label">Total Ítems Registrados</div>
+        </div>
+      </div>
+      <div class="metrica-card rojo fade-up">
+        <div class="metrica-icon">❌</div>
+        <div class="metrica-info">
+          <div class="metrica-valor" id="metrica-sin-reg">—</div>
+          <div class="metrica-label">Sin Registro</div>
+        </div>
+      </div>
+      <div class="metrica-card morado fade-up" id="btn-ver-mapa" style="cursor:pointer">
+        <div class="metrica-icon">🗺️</div>
+        <div class="metrica-info">
+          <div class="metrica-valor" style="font-size:16px;padding-top:6px">Ver Mapa</div>
+          <div class="metrica-label">Región → Provincia → Distrito</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ── GRÁFICA DE BARRAS VERTICALES ESTILO ONPE ──────── -->
+    <div class="panel fade-up onpe-chart-panel">
+      <div class="panel-header">
+        <div class="panel-title"><span>📊</span> Estado de Presentación — Distribución de UEs</div>
+        <small style="color:#888;font-size:12px">Clic en barra → ver detalle · <span id="resumen-total-label"></span></small>
+      </div>
+
+      <!-- Contenedor barras verticales -->
+      <div class="onpe-bars-wrap" id="onpe-bars-wrap">
+        <div class="empty-state"><span>⏳</span><p>Cargando datos...</p></div>
+      </div>
+    </div>
+
+    <!-- Barra global + sectores -->
+    <div class="grid-2">
+      <!-- Barra global stacked -->
+      <div class="panel fade-up">
+        <div class="panel-header" style="margin-bottom:12px">
+          <div class="panel-title"><span>📈</span> Distribución Global</div>
+        </div>
+        <div class="barra-global-label">
+          <span>0%</span><span>50%</span><span>100%</span>
+        </div>
+        <div class="barra-global" id="barra-global"></div>
+        <div style="margin-top:12px;display:flex;gap:12px;flex-wrap:wrap">
+          <div class="leyenda-item"><div class="leyenda-dot" style="background:#27ae60"></div> Cierre Total</div>
+          <div class="leyenda-item"><div class="leyenda-dot" style="background:#2d7dd2"></div> Cierre Fase</div>
+          <div class="leyenda-item"><div class="leyenda-dot" style="background:#f39c12"></div> Cierre Parcial</div>
+          <div class="leyenda-item"><div class="leyenda-dot" style="background:#e67e22"></div> Abierto</div>
+          <div class="leyenda-item"><div class="leyenda-dot" style="background:#95a5a6"></div> Sin registro</div>
+        </div>
+      </div>
+
+      <!-- Sectores -->
+      <div class="panel fade-up">
+        <div class="panel-header">
+          <div class="panel-title"><span>🏢</span> Top Sectores</div>
+          <small style="color:#888;font-size:12px">Por cantidad de UEs</small>
+        </div>
+        <div id="sectores-lista">
+          <div class="empty-state"><span>⏳</span><p>Cargando...</p></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+
+  <!-- ════════════════════════════════════════════════════════
+       VISTA: MAPA
+  ═══════════════════════════════════════════════════════════ -->
+  <div class="vista" id="vista-mapa">
+    <div class="mapa-container">
+      <div class="mapa-sidebar">
+        <div class="mapa-sidebar-header">
+          <h3>🗺️ Navegación Geográfica</h3>
+          <p>Selecciona Región → Provincia → Distrito</p>
+        </div>
+        <div class="breadcrumb" id="breadcrumb">
+          <span class="breadcrumb-current">🇵🇪 PERÚ</span>
+        </div>
+        <div class="geo-lista" id="geo-lista">
+          <div class="empty-state"><span>⏳</span><p>Cargando regiones...</p></div>
+        </div>
+      </div>
+
+      <div>
+        <div class="mapa-svg-wrap">
+          <h3>Mapa del Perú — Porcentaje de Cierre Total</h3>
+          <div id="mapa-svg-container"></div>
+          <div class="mapa-pct-legend">
+            <span>0%</span>
+            <div class="mapa-pct-gradient"></div>
+            <span>100%</span>
+          </div>
+          <div class="mapa-leyenda">
+            <div class="leyenda-item"><div class="leyenda-dot" style="background:#c0392b"></div> &lt; 20%</div>
+            <div class="leyenda-item"><div class="leyenda-dot" style="background:#e67e22"></div> 20–40%</div>
+            <div class="leyenda-item"><div class="leyenda-dot" style="background:#f39c12"></div> 40–60%</div>
+            <div class="leyenda-item"><div class="leyenda-dot" style="background:#27ae60"></div> 60–80%</div>
+            <div class="leyenda-item"><div class="leyenda-dot" style="background:#0d6e3a"></div> &gt; 80%</div>
+          </div>
+        </div>
+
+        <div class="panel" id="geo-detalle-panel" style="margin-top:20px;display:none">
+          <div class="panel-title" style="margin-bottom:16px"><span>📋</span> Detalle por Estado</div>
+          <div id="geo-estado-wrap" class="estados-lista"></div>
+          <div style="margin-top:16px;text-align:center">
+            <button class="btn-primary" id="btn-ver-detalle-geo">
+              📋 Ver lista completa de UEs →
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+
+  <!-- ════════════════════════════════════════════════════════
+       VISTA: DETALLE UEs
+  ═══════════════════════════════════════════════════════════ -->
+  <div class="vista" id="vista-detalle">
+    <div class="panel fade-up">
+      <div class="detalle-header">
+        <div class="panel-title">
+          <span>📋</span>
+          <span id="detalle-titulo">Unidades Ejecutoras</span>
+        </div>
+        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+          <button class="btn-primary" onclick="cargarTablaDetalle()">🔄 Recargar</button>
+        </div>
+      </div>
+      <div class="detalle-filtros" id="filtros-estado" style="margin-bottom:16px"></div>
+      <div id="tabla-wrap">
+        <div class="empty-state">
+          <span>📋</span>
+          <p>Selecciona una región en el mapa o haz clic en un estado del resumen</p>
+        </div>
+      </div>
+      <div class="paginacion" id="paginacion"></div>
+    </div>
+  </div>
+
+
+  <!-- ════════════════════════════════════════════════════════
+       VISTA: BÚSQUEDA
+  ═══════════════════════════════════════════════════════════ -->
+  <div class="vista" id="vista-busqueda">
+    <div class="panel fade-up">
+      <div class="panel-title" style="margin-bottom:20px"><span>🔍</span> Buscar Unidad Ejecutora</div>
+      <div class="busqueda-wrap">
+        <span class="busqueda-icon">🔍</span>
+        <input type="text" id="busqueda-input" class="busqueda-input"
+               placeholder="Escribe el nombre de la UE...">
+      </div>
+      <div class="busqueda-results" id="busqueda-results"></div>
+      <div style="margin-top:32px">
+        <div class="info-box">
+          💡 Escribe al menos 2 caracteres para buscar. Los resultados muestran hasta 50 coincidencias.
+        </div>
+      </div>
+    </div>
+  </div>
+
+</main>
+
+<!-- ── TOOLTIP MAPA ─────────────────────────────────────────── -->
+<div class="map-tooltip" id="map-tooltip"></div>
+
+<!-- ── SCRIPTS ──────────────────────────────────────────────── -->
+<script src="js/data.js"></script>
+<script src="js/map.js"></script>
+<script src="js/app.js"></script>
+
+<script>
+document.addEventListener('DOMContentLoaded', () => {
+  const btn = document.getElementById('btn-ver-detalle-geo');
+  if (btn) btn.addEventListener('click', mostrarDetalleGeo);
+});
+</script>
+
+</body>
+</html>
