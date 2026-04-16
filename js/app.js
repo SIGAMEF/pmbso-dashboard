@@ -1,188 +1,280 @@
-/* ============================================================
-   app.js — Lógica principal PMBSO 2027-2029
-   Rediseño estilo ONPE con barras verticales
-   ============================================================ */
+/* app.js — PMBSO 2027-2029 | Lógica principal rediseñada */
 
-// ── CONFIG DE ESTADOS ────────────────────────────────────────
-const ESTADOS_CONFIG = {
-  'Cierre Total':   { emoji: '🏆', clase: 'color-cierre-total',   badge: 'badge-cierre-total',   desc: 'Presentación completa',         color: '#27ae60' },
-  'Cierre Fase':    { emoji: '✅', clase: 'color-cierre-fase',    badge: 'badge-cierre-fase',    desc: 'Fase cerrada correctamente',    color: '#2d7dd2' },
-  'Cierre Parcial': { emoji: '⏳', clase: 'color-cierre-parcial', badge: 'badge-cierre-parcial', desc: 'Avance parcial registrado',      color: '#f39c12' },
-  'Abierto':        { emoji: '🔓', clase: 'color-abierto',        badge: 'badge-abierto',        desc: 'En proceso de presentación',    color: '#e67e22' },
-  'Sin registro':   { emoji: '❌', clase: 'color-sin-registro',   badge: 'badge-sin-registro',   desc: 'Sin información registrada',    color: '#95a5a6' },
+const ESTADOS_CFG = {
+  'Cierre Total':   { emoji:'🏆', clase:'ct',  badge:'b-ct',  color:'#27ae60', desc:'Completo' },
+  'Cierre Fase':    { emoji:'✅', clase:'cf',  badge:'b-cf',  color:'#2d7dd2', desc:'Fase cerrada' },
+  'Cierre Parcial': { emoji:'⏳', clase:'cp',  badge:'b-cp',  color:'#f39c12', desc:'Parcial' },
+  'Abierto':        { emoji:'🔓', clase:'ab',  badge:'b-ab',  color:'#e67e22', desc:'En proceso' },
+  'Sin registro':   { emoji:'❌', clase:'sr',  badge:'b-sr',  color:'#95a5a6', desc:'Sin info' },
 };
+const E_ORDER = ['Cierre Total','Cierre Fase','Cierre Parcial','Abierto','Sin registro'];
 
-const ESTADO_ORDER = ['Cierre Total', 'Cierre Fase', 'Cierre Parcial', 'Abierto', 'Sin registro'];
-
-// ── ESTADO GLOBAL ────────────────────────────────────────────
 const APP = {
   vista: 'resumen',
-  geo: { region: null, provincia: null, distrito: null },
+  geo: { region:null, provincia:null, distrito:null },
   filtroEstado: null,
-  paginaActual: 1,
-  itemsPorPagina: 20,
+  pagina: 1,
+  perPag: 25,
   dataTabla: [],
   resumenData: null,
+  regionesData: [],
+  provinciasCache: {},
+  distritosCache: {},
+  searchTimer: null,
 };
 
-// ── HELPERS ──────────────────────────────────────────────────
-function $(sel, ctx = document) { return ctx.querySelector(sel); }
-function $$(sel, ctx = document) { return [...ctx.querySelectorAll(sel)]; }
+/* ── Helpers ──────────────────────────────────────────────── */
+const $ = (s, c=document) => c.querySelector(s);
+const $$= (s, c=document) => [...c.querySelectorAll(s)];
+const fmt = n => (n != null ? (+n).toLocaleString('es-PE') : '—');
 
-function showLoading(msg = 'Cargando datos...') {
-  const ol = $('#loading-overlay');
-  const msgEl = $('#loading-msg');
-  if (msgEl) msgEl.textContent = msg;
-  ol.classList.add('show');
+function showLoad(msg='Cargando...') {
+  const o = $('#loading-overlay');
+  const p = $('#loading-msg');
+  if(p) p.textContent = msg;
+  o?.classList.add('show');
+}
+function hideLoad() { $('#loading-overlay')?.classList.remove('show'); }
+
+function badge(estado) {
+  const c = ESTADOS_CFG[estado] || ESTADOS_CFG['Sin registro'];
+  return `<span class="eb ${c.badge}">${c.emoji} ${estado}</span>`;
 }
 
-function hideLoading() { $('#loading-overlay').classList.remove('show'); }
-
-function showError(msg) {
-  hideLoading();
-  const el = document.createElement('div');
-  el.className = 'error-msg fade-up';
-  el.innerHTML = `<span>⚠️</span> ${msg}`;
-  return el;
+function errEl(msg) {
+  const d = document.createElement('div');
+  d.className = 'err-box';
+  d.innerHTML = `⚠️ ${msg}`;
+  return d;
 }
 
-function badgeEstado(estado) {
-  const cfg = ESTADOS_CONFIG[estado] || ESTADOS_CONFIG['Sin registro'];
-  return `<span class="estado-badge ${cfg.badge}">${cfg.emoji} ${estado}</span>`;
-}
-
-function numFmt(n) { return n?.toLocaleString('es-PE') ?? '—'; }
-
-// ── NAVEGACIÓN ───────────────────────────────────────────────
+/* ── Navegación ───────────────────────────────────────────── */
 function initNav() {
-  $$('.nav-btn').forEach(btn => {
-    btn.addEventListener('click', () => setVista(btn.dataset.vista));
+  $$('.nav-btn').forEach(b =>
+    b.addEventListener('click', () => setVista(b.dataset.vista))
+  );
+}
+
+function setVista(v) {
+  APP.vista = v;
+  $$('.nav-btn').forEach(b => b.classList.toggle('active', b.dataset.vista === v));
+  $$('.vista').forEach(el => el.classList.toggle('active', el.id === 'vista-'+v));
+  if (v==='resumen' && !APP.resumenData) cargarResumen();
+  if (v==='mapa') initMapa();
+  if (v==='busqueda') focusBusqueda();
+}
+
+/* ── COMBO FILTROS (dropdowns estilo ONPE) ────────────────── */
+function initCombos() {
+  const regionSel   = $('#combo-region');
+  const provinciaSel= $('#combo-provincia');
+  const distritoSel = $('#combo-distrito');
+  const btnLimpiar  = $('#combo-limpiar');
+  if (!regionSel) return;
+
+  // Poblar regiones cuando estén disponibles
+  function fillRegiones(data) {
+    regionSel.innerHTML = '<option value="">🇵🇪 Todas las Regiones</option>';
+    data.sort((a,b)=>a.nombre.localeCompare(b.nombre)).forEach(r => {
+      const o = document.createElement('option');
+      o.value = r.nombre; o.textContent = r.nombre;
+      regionSel.appendChild(o);
+    });
+  }
+
+  if (APP.regionesData.length) fillRegiones(APP.regionesData);
+  document.addEventListener('regionesLoaded', e => fillRegiones(e.detail));
+
+  regionSel.addEventListener('change', async () => {
+    const reg = regionSel.value;
+    APP.geo.region   = reg || null;
+    APP.geo.provincia= null;
+    APP.geo.distrito = null;
+    provinciaSel.innerHTML = '<option value="">Todas las Provincias</option>';
+    distritoSel.innerHTML  = '<option value="">Todos los Distritos</option>';
+    provinciaSel.disabled  = !reg;
+    distritoSel.disabled   = true;
+    actualizarDashboard();
+
+    if (reg) {
+      provinciaSel.disabled = false;
+      if (!APP.provinciasCache[reg]) {
+        try {
+          const d = await DATA.getProvincias(reg);
+          APP.provinciasCache[reg] = d;
+        } catch(_) {}
+      }
+      const provs = APP.provinciasCache[reg] || [];
+      provs.forEach(p => {
+        const o = document.createElement('option');
+        o.value = p.nombre; o.textContent = p.nombre + ` (${p.total})`;
+        provinciaSel.appendChild(o);
+      });
+    }
+  });
+
+  provinciaSel.addEventListener('change', async () => {
+    const prov = provinciaSel.value;
+    APP.geo.provincia= prov || null;
+    APP.geo.distrito = null;
+    distritoSel.innerHTML = '<option value="">Todos los Distritos</option>';
+    distritoSel.disabled  = !prov;
+    actualizarDashboard();
+
+    if (prov && APP.geo.region) {
+      distritoSel.disabled = false;
+      const k = APP.geo.region + '|' + prov;
+      if (!APP.distritosCache[k]) {
+        try {
+          const d = await DATA.getDistritos(APP.geo.region, prov);
+          APP.distritosCache[k] = d;
+        } catch(_) {}
+      }
+      const dists = APP.distritosCache[k] || [];
+      dists.forEach(d => {
+        const o = document.createElement('option');
+        o.value = d.nombre; o.textContent = d.nombre + ` (${d.total})`;
+        distritoSel.appendChild(o);
+      });
+    }
+  });
+
+  distritoSel.addEventListener('change', () => {
+    APP.geo.distrito = distritoSel.value || null;
+    actualizarDashboard();
+  });
+
+  btnLimpiar?.addEventListener('click', () => {
+    regionSel.value = ''; provinciaSel.value = ''; distritoSel.value = '';
+    APP.geo = { region:null, provincia:null, distrito:null };
+    provinciaSel.disabled = true; distritoSel.disabled = true;
+    actualizarDashboard();
   });
 }
 
-function setVista(vista) {
-  APP.vista = vista;
-  $$('.nav-btn').forEach(b => b.classList.toggle('active', b.dataset.vista === vista));
-  $$('.vista').forEach(v => v.classList.toggle('active', v.id === `vista-${vista}`));
-
-  if (vista === 'resumen' && !APP.resumenData) cargarResumen();
-  if (vista === 'mapa') cargarMapa();
-  if (vista === 'busqueda') initBusqueda();
+/* Actualiza las métricas del resumen según filtro geográfico activo */
+async function actualizarDashboard() {
+  if (APP.vista !== 'resumen') return;
+  // Si hay filtro geográfico, obtener detalle filtrado y recalcular
+  const { region, provincia, distrito } = APP.geo;
+  if (!region && !provincia && !distrito) {
+    if (APP.resumenData) renderResumen(APP.resumenData);
+    return;
+  }
+  showLoad('Filtrando datos...');
+  try {
+    const filtros = {};
+    if (region)   filtros.region   = region;
+    if (provincia)filtros.provincia= provincia;
+    if (distrito) filtros.distrito = distrito;
+    const rows = await DATA.getDetalle(filtros);
+    // Recalcular resumen local
+    const estados = {}, sectores = {};
+    let totalItems = 0;
+    rows.forEach(r => {
+      const e = r.estado || 'Sin registro';
+      const s = r.sector || 'Sin sector';
+      estados[e] = (estados[e]||0)+1;
+      sectores[s]= (sectores[s]||0)+1;
+      totalItems += r.items||0;
+    });
+    const total = rows.length;
+    const estadosArr = E_ORDER.map(n => ({
+      nombre:n, cantidad:estados[n]||0,
+      porcentaje: total>0 ? parseFloat(((estados[n]||0)/total*100).toFixed(1)) : 0
+    }));
+    renderResumen({ totalUE:total, totalItems, estados:estadosArr,
+      sectores: Object.entries(sectores).map(([n,c])=>({nombre:n,cantidad:c})).sort((a,b)=>b.cantidad-a.cantidad).slice(0,10)
+    });
+  } catch(e) { console.error(e); }
+  finally { hideLoad(); }
 }
 
-// ── VISTA: RESUMEN ───────────────────────────────────────────
+/* ── RESUMEN ──────────────────────────────────────────────── */
 async function cargarResumen() {
-  showLoading('Cargando resumen general...');
+  showLoad('Cargando resumen...');
   try {
-    const data = await DATA.getResumen();
-    APP.resumenData = data;
-    renderResumen(data);
-  } catch (e) {
-    const wrap = $('#onpe-bars-wrap');
-    wrap.innerHTML = '';
-    wrap.appendChild(showError('Error al cargar datos: ' + e.message));
-  } finally {
-    hideLoading();
-  }
+    const d = await DATA.getResumen();
+    APP.resumenData = d;
+    renderResumen(d);
+  } catch(e) {
+    $('#onpe-bars').innerHTML = '';
+    $('#onpe-bars').appendChild(errEl('Error: ' + e.message));
+  } finally { hideLoad(); }
 }
 
 function renderResumen(data) {
-  // Métricas superiores
-  $('#metrica-total-ue').textContent = numFmt(data.totalUE);
-  $('#metrica-total-items').textContent = numFmt(data.totalItems);
+  const total = data.totalUE || 0;
+  $('#m-total').textContent  = fmt(total);
+  $('#m-items').textContent  = fmt(data.totalItems);
+  const ct = data.estados.find(e=>e.nombre==='Cierre Total');
+  const sr = data.estados.find(e=>e.nombre==='Sin registro');
+  $('#m-ct').textContent = fmt(ct?.cantidad);
+  $('#m-sr').textContent = fmt(sr?.cantidad);
+  if ($('#m-pct-ct') && total>0) {
+    $('#m-pct-ct').textContent = ct ? ct.porcentaje+'%' : '0%';
+  }
 
-  const cierreTotal = data.estados.find(e => e.nombre === 'Cierre Total');
-  const sinReg = data.estados.find(e => e.nombre === 'Sin registro');
-  $('#metrica-cierre-total').textContent = cierreTotal ? numFmt(cierreTotal.cantidad) : 0;
-  $('#metrica-sin-reg').textContent = sinReg ? numFmt(sinReg.cantidad) : 0;
+  // Label del subheader
+  const lbl = $('#resumen-sub');
+  if (lbl) {
+    const { region, provincia, distrito } = APP.geo;
+    lbl.textContent = distrito ? `📍 ${distrito}` : provincia ? `📍 ${provincia}` : region ? `📍 ${region}` : `Total: ${fmt(total)} UEs`;
+  }
 
-  const totalLabel = $('#resumen-total-label');
-  if (totalLabel) totalLabel.textContent = `Total: ${numFmt(data.totalUE)} UEs`;
-
-  // Barras verticales estilo ONPE
-  renderOnpeBars(data.estados, data.totalUE);
-
-  // Barra global stacked
-  renderBarraGlobal(data.estados, data.totalUE);
-
-  // Sectores
+  renderBarsOnpe(data.estados, total);
+  renderGlobalBar(data.estados);
   renderSectores(data.sectores);
 }
 
-// ── BARRAS VERTICALES ESTILO ONPE ────────────────────────────
-function renderOnpeBars(estados, totalUE) {
-  const wrap = $('#onpe-bars-wrap');
+function renderBarsOnpe(estados, total) {
+  const wrap = $('#onpe-bars');
   if (!wrap) return;
   wrap.innerHTML = '';
+  const maxC = Math.max(...E_ORDER.map(n => (estados.find(e=>e.nombre===n)||{}).cantidad||0), 1);
 
-  // Calcular max para escalar barras
-  const maxCant = Math.max(...ESTADO_ORDER.map(n => {
-    const e = estados.find(x => x.nombre === n);
-    return e ? e.cantidad : 0;
-  }), 1);
-
-  const barsContainer = document.createElement('div');
-  barsContainer.className = 'onpe-bars-container';
-
-  ESTADO_ORDER.forEach(nombre => {
-    const est = estados.find(e => e.nombre === nombre);
-    const cantidad = est ? est.cantidad : 0;
-    const pct = est ? est.porcentaje : 0;
-    const heightPct = Math.round((cantidad / maxCant) * 100);
-    const cfg = ESTADOS_CONFIG[nombre] || ESTADOS_CONFIG['Sin registro'];
+  E_ORDER.forEach((nombre, i) => {
+    const est = estados.find(e=>e.nombre===nombre) || { cantidad:0, porcentaje:0 };
+    const cfg = ESTADOS_CFG[nombre];
+    const hPct = Math.round(est.cantidad / maxC * 100);
 
     const col = document.createElement('div');
-    col.className = 'onpe-bar-col';
-    col.title = `${nombre}: ${numFmt(cantidad)} UEs (${pct}%)`;
-
+    col.className = 'bar-col';
     col.innerHTML = `
-      <div class="onpe-bar-icon">${cfg.emoji}</div>
-      <div class="onpe-bar-label-top">${numFmt(cantidad)}</div>
-      <div class="onpe-bar-pct-badge ${cfg.badge}">${pct}%</div>
-      <div class="onpe-bar-track">
-        <div class="onpe-bar-fill ${cfg.clase}" style="height:0%" data-target="${heightPct}"></div>
+      <div class="bar-icon">${cfg.emoji}</div>
+      <div class="bar-num">${fmt(est.cantidad)}</div>
+      <div class="bar-pct ${cfg.badge}">${est.porcentaje}%</div>
+      <div class="bar-track">
+        <div class="bar-fill ${cfg.clase}" style="height:0" data-h="${hPct}"></div>
       </div>
-      <div class="onpe-bar-name">${nombre}</div>
-      <div class="onpe-bar-desc">${cfg.desc}</div>
+      <div class="bar-name">${nombre}</div>
     `;
-
-    col.addEventListener('click', () => {
-      setVista('detalle');
-      cargarDetalleGlobal(nombre);
-    });
-
-    barsContainer.appendChild(col);
+    col.style.animationDelay = (i*0.07)+'s';
+    col.addEventListener('click', () => { APP.filtroEstado = nombre; setVista('detalle'); cargarDetalle(); });
+    wrap.appendChild(col);
   });
 
-  wrap.appendChild(barsContainer);
-
-  // Animar barras con delay
   requestAnimationFrame(() => {
-    $$('.onpe-bar-fill[data-target]').forEach((b, i) => {
-      setTimeout(() => {
-        b.style.height = b.dataset.target + '%';
-      }, 150 + i * 80);
+    $$('.bar-fill[data-h]').forEach((b,i) => {
+      setTimeout(() => { b.style.height = b.dataset.h + '%'; }, 80 + i*60);
     });
   });
 }
 
-function renderBarraGlobal(estados, total) {
-  const wrap = $('#barra-global');
+function renderGlobalBar(estados) {
+  const wrap = $('#global-bar');
   if (!wrap) return;
   wrap.innerHTML = '';
-
-  ESTADO_ORDER.forEach(nombre => {
-    const est = estados.find(e => e.nombre === nombre);
-    if (!est || est.cantidad === 0) return;
-    const cfg = ESTADOS_CONFIG[nombre] || ESTADOS_CONFIG['Sin registro'];
-    const seg = document.createElement('div');
-    seg.className = 'barra-global-seg ' + cfg.clase;
-    seg.style.width = '0%';
-    seg.title = `${nombre}: ${est.porcentaje}%`;
-    wrap.appendChild(seg);
-    requestAnimationFrame(() => {
-      setTimeout(() => { seg.style.width = est.porcentaje + '%'; }, 300);
-    });
+  E_ORDER.forEach(nombre => {
+    const est = estados.find(e=>e.nombre===nombre);
+    if (!est || !est.cantidad) return;
+    const cfg = ESTADOS_CFG[nombre];
+    const s = document.createElement('div');
+    s.className = 'gb-seg ' + cfg.clase;
+    s.style.width = '0';
+    s.title = `${nombre}: ${est.porcentaje}%`;
+    wrap.appendChild(s);
+    requestAnimationFrame(() => setTimeout(() => { s.style.width = est.porcentaje+'%'; }, 250));
   });
 }
 
@@ -190,427 +282,318 @@ function renderSectores(sectores) {
   const wrap = $('#sectores-lista');
   if (!wrap) return;
   wrap.innerHTML = '';
-  const colores = ['#0a2855','#1a4b8c','#2d7dd2','#27ae60','#f39c12','#e67e22','#e74c3c','#9b59b6','#16a085','#2c3e50'];
-  sectores.slice(0, 10).forEach((s, i) => {
-    const div = document.createElement('div');
-    div.className = 'sector-item';
-    div.innerHTML = `
-      <div class="sector-dot" style="background:${colores[i % colores.length]}"></div>
-      <div class="sector-nombre">${s.nombre}</div>
-      <div class="sector-cant">${numFmt(s.cantidad)}</div>
-    `;
-    wrap.appendChild(div);
+  const cols = ['#0a2855','#1a4b8c','#2d7dd2','#27ae60','#f39c12','#e67e22','#e74c3c','#9b59b6','#16a085','#2c3e50'];
+  sectores.slice(0,10).forEach((s,i) => {
+    const d = document.createElement('div');
+    d.className = 'sector-row';
+    d.innerHTML = `<div class="sector-dot" style="background:${cols[i%cols.length]}"></div>
+      <div class="sector-name">${s.nombre}</div>
+      <div class="sector-cnt">${fmt(s.cantidad)}</div>`;
+    wrap.appendChild(d);
   });
 }
 
-// ── VISTA: MAPA ──────────────────────────────────────────────
-async function cargarMapa() {
-  if (!$('#peru-mapa')) {
-    MAPA.init('mapa-svg-container', onRegionSelect);
+/* ── MAPA ─────────────────────────────────────────────────── */
+let mapaIniciado = false;
+
+async function initMapa() {
+  if (!mapaIniciado) {
+    MAPA.init('mapa-svg-container', onDepClick);
+    mapaIniciado = true;
   }
-
-  showLoading('Cargando datos geográficos...');
+  showLoad('Cargando mapa...');
   try {
-    const data = await DATA.getRegiones();
-    MAPA.updateData(data);
-    renderGeoLista(data, 'region');
-  } catch (e) {
-    $('#geo-lista').innerHTML = '';
-    $('#geo-lista').appendChild(showError(e.message));
-  } finally {
-    hideLoading();
-  }
-  updateBreadcrumb();
+    const d = await DATA.getRegiones();
+    APP.regionesData = d;
+    MAPA.updateData(d);
+    renderMapaSidebar(d);
+  } catch(e) {
+    $('#geo-lista').innerHTML='';
+    $('#geo-lista').appendChild(errEl(e.message));
+  } finally { hideLoad(); }
 }
 
-function onRegionSelect(regionId, regionNombre) {
-  APP.geo.region = regionId;
-  APP.geo.provincia = null;
+function onDepClick(depId, depNombre, info) {
+  APP.geo.region   = depId;
+  APP.geo.provincia= null;
   APP.geo.distrito = null;
-  updateBreadcrumb();
-  cargarProvincias(regionId);
+  // Sincronizar combo
+  const cr = $('#combo-region');
+  if (cr) { cr.value = depId; cr.dispatchEvent(new Event('change')); }
+  renderMapaSidebar(APP.regionesData, depId);
+  mostrarDetalleMapaPanel(info);
 }
 
-async function cargarProvincias(region) {
-  showLoading('Cargando provincias...');
-  try {
-    const data = await DATA.getProvincias(region);
-    renderGeoLista(data, 'provincia');
-  } catch (e) {
-    $('#geo-lista').innerHTML = '';
-    $('#geo-lista').appendChild(showError(e.message));
-  } finally { hideLoading(); }
-}
-
-async function cargarDistritosGeo(region, provincia) {
-  APP.geo.provincia = provincia;
-  APP.geo.distrito = null;
-  updateBreadcrumb();
-  showLoading('Cargando distritos...');
-  try {
-    const data = await DATA.getDistritos(region, provincia);
-    renderGeoLista(data, 'distrito');
-  } catch (e) {
-    $('#geo-lista').innerHTML = '';
-    $('#geo-lista').appendChild(showError(e.message));
-  } finally { hideLoading(); }
-}
-
-function renderGeoLista(items, nivel) {
+function renderMapaSidebar(data, selectedId=null) {
   const lista = $('#geo-lista');
+  if (!lista) return;
   lista.innerHTML = '';
-
-  if (!items.length) {
-    lista.innerHTML = '<div class="empty-state"><span>🗺️</span><p>No hay datos para esta selección</p></div>';
-    return;
-  }
-
-  items.forEach(item => {
-    const pctCierre = item.porcentajeCierre !== undefined ? item.porcentajeCierre :
-      (item.total > 0 ? Math.round((item.estados?.['Cierre Total'] || 0) / item.total * 100) : 0);
-
-    const div = document.createElement('div');
-    div.className = 'geo-item';
-    div.innerHTML = `
+  const sorted = [...data].sort((a,b)=>a.nombre.localeCompare(b.nombre));
+  sorted.forEach(item => {
+    const pct = item.porcentajeCierre||0;
+    const d = document.createElement('div');
+    d.className = 'geo-item' + (item.nombre===selectedId?' selected':'');
+    d.innerHTML = `
       <div>
         <div class="geo-nombre">${item.nombre}</div>
-        <div style="font-size:11px;color:#888;margin-top:2px">${numFmt(item.total)} UEs · ${pctCierre}% cierre</div>
-        <div class="geo-barra-mini" style="margin-top:5px">
-          <div class="geo-barra-fill" style="width:${pctCierre}%"></div>
-        </div>
+        <div class="geo-sub">${fmt(item.total)} UEs · ${pct}% cierre</div>
+        <div class="geo-bar-mini"><div class="geo-bar-fill" style="width:${pct}%"></div></div>
       </div>
-      <div class="geo-total">${numFmt(item.total)}</div>
-    `;
-    div.addEventListener('click', () => {
-      if (nivel === 'region') {
-        APP.geo.region = item.nombre;
-        cargarProvincias(item.nombre);
-        updateBreadcrumb();
-      } else if (nivel === 'provincia') {
-        cargarDistritosGeo(APP.geo.region, item.nombre);
-      } else if (nivel === 'distrito') {
-        APP.geo.distrito = item.nombre;
-        updateBreadcrumb();
-        mostrarDetalleGeo();
-      }
+      <div class="geo-total">${fmt(item.total)}</div>`;
+    d.addEventListener('click', () => {
+      MAPA.DEPS.forEach(dep => {
+        if (dep.id === item.nombre) {
+          // Simular click en el path del SVG
+          const path = document.querySelector(`#peru-svg g[data-id="${item.nombre}"] path`);
+          if (path) path.dispatchEvent(new MouseEvent('click', { bubbles:true }));
+        }
+      });
     });
-    lista.appendChild(div);
+    lista.appendChild(d);
   });
 }
 
-function updateBreadcrumb() {
-  const bc = $('#breadcrumb');
-  bc.innerHTML = '';
-
-  function addCrumb(label, onClick, isCurrent = false) {
-    if (bc.children.length > 0) {
-      const sep = document.createElement('span');
-      sep.className = 'breadcrumb-sep';
-      sep.textContent = '›';
-      bc.appendChild(sep);
-    }
-    const span = document.createElement('span');
-    span.className = isCurrent ? 'breadcrumb-current' : 'breadcrumb-item';
-    span.textContent = label;
-    if (onClick && !isCurrent) span.addEventListener('click', onClick);
-    bc.appendChild(span);
-  }
-
-  addCrumb('🇵🇪 PERÚ', () => {
-    APP.geo = { region: null, provincia: null, distrito: null };
-    cargarMapa();
-  }, !APP.geo.region);
-
-  if (APP.geo.region) {
-    addCrumb(APP.geo.region, () => {
-      APP.geo.provincia = null;
-      APP.geo.distrito = null;
-      updateBreadcrumb();
-      cargarProvincias(APP.geo.region);
-    }, !APP.geo.provincia);
-  }
-
-  if (APP.geo.provincia) {
-    addCrumb(APP.geo.provincia, () => {
-      APP.geo.distrito = null;
-      updateBreadcrumb();
-      cargarDistritosGeo(APP.geo.region, APP.geo.provincia);
-    }, !APP.geo.distrito);
-  }
-
-  if (APP.geo.distrito) {
-    addCrumb(APP.geo.distrito, null, true);
-  }
-}
-
-// ── VISTA: DETALLE UEs ───────────────────────────────────────
-async function cargarDetalleGlobal(estadoFiltro = null) {
-  setVista('detalle');
-  APP.filtroEstado = estadoFiltro;
-  APP.geo = { region: null, provincia: null, distrito: null };
-  APP.paginaActual = 1;
-  await cargarTablaDetalle({});
-  if (estadoFiltro) setFiltroEstadoBtn(estadoFiltro);
-}
-
-async function mostrarDetalleGeo() {
-  setVista('detalle');
-  APP.paginaActual = 1;
-  await cargarTablaDetalle({
-    region: APP.geo.region || undefined,
-    provincia: APP.geo.provincia || undefined,
-    distrito: APP.geo.distrito || undefined,
+function mostrarDetalleMapaPanel(info) {
+  const panel = $('#geo-detalle-panel');
+  if (!panel) return;
+  if (!info) { panel.style.display='none'; return; }
+  panel.style.display='block';
+  const wrap = $('#geo-estado-wrap');
+  if (!wrap) return;
+  wrap.innerHTML = '';
+  const total = info.total||1;
+  E_ORDER.forEach(nombre => {
+    const cnt = info.estados?.[nombre]||0;
+    if (!cnt) return;
+    const cfg = ESTADOS_CFG[nombre];
+    const pct = parseFloat((cnt/total*100).toFixed(1));
+    const d = document.createElement('div');
+    d.className = 'geo-est-row';
+    d.innerHTML = `<span class="geo-est-emoji">${cfg.emoji}</span>
+      <span class="geo-est-name">${nombre}</span>
+      <div class="geo-est-bar"><div class="geo-est-fill ${cfg.clase}" style="width:${pct}%"></div></div>
+      <span class="geo-est-cnt">${fmt(cnt)}</span>
+      <span class="geo-est-pct ${cfg.badge}">${pct}%</span>`;
+    wrap.appendChild(d);
   });
 }
 
-async function cargarTablaDetalle(filtrosExtra = {}) {
-  showLoading('Cargando unidades ejecutoras...');
+/* ── DETALLE UEs ──────────────────────────────────────────── */
+async function cargarDetalle(extra={}) {
+  showLoad('Cargando unidades...');
   try {
-    const filtros = { ...filtrosExtra };
-    if (APP.filtroEstado) filtros.estado = APP.filtroEstado;
-    if (APP.geo.region)    filtros.region = APP.geo.region;
-    if (APP.geo.provincia) filtros.provincia = APP.geo.provincia;
-    if (APP.geo.distrito)  filtros.distrito = APP.geo.distrito;
-
-    const data = await DATA.getDetalle(filtros);
-    APP.dataTabla = data;
-    renderTablaUE(data);
-    updateDetalleTitulo();
-  } catch (e) {
-    const wrap = $('#tabla-wrap');
-    wrap.innerHTML = '';
-    wrap.appendChild(showError(e.message));
-  } finally { hideLoading(); }
+    const f = { ...extra };
+    if (APP.filtroEstado)  f.estado   = APP.filtroEstado;
+    if (APP.geo.region)    f.region   = APP.geo.region;
+    if (APP.geo.provincia) f.provincia= APP.geo.provincia;
+    if (APP.geo.distrito)  f.distrito = APP.geo.distrito;
+    const d = await DATA.getDetalle(f);
+    APP.dataTabla = d;
+    APP.pagina = 1;
+    renderTabla(d);
+    updateDetalleTit();
+  } catch(e) {
+    $('#tabla-wrap').innerHTML='';
+    $('#tabla-wrap').appendChild(errEl(e.message));
+  } finally { hideLoad(); }
 }
 
-function renderTablaUE(data) {
-  const inicio = (APP.paginaActual - 1) * APP.itemsPorPagina;
-  const fin = inicio + APP.itemsPorPagina;
-  const pagina = data.slice(inicio, fin);
+function renderTabla(data) {
+  const ini = (APP.pagina-1)*APP.perPag;
+  const pag = data.slice(ini, ini+APP.perPag);
   const wrap = $('#tabla-wrap');
-
   if (!data.length) {
-    wrap.innerHTML = '<div class="empty-state"><span>📋</span><p>No se encontraron unidades ejecutoras con los filtros aplicados</p></div>';
-    $('#paginacion').innerHTML = '';
+    wrap.innerHTML = '<div class="empty-st"><span>📋</span><p>Sin resultados con los filtros aplicados</p></div>';
+    $('#paginacion').innerHTML='';
     return;
   }
-
-  const tabla = document.createElement('div');
-  tabla.className = 'tabla-wrap fade-up';
-  tabla.innerHTML = `
+  wrap.innerHTML = `
+    <div class="tbl-scroll">
     <table>
-      <thead>
-        <tr>
-          <th>#</th>
-          <th>COD</th>
-          <th>UNIDAD EJECUTORA</th>
-          <th>SECTOR</th>
-          <th>DEPARTAMENTO</th>
-          <th>PROVINCIA</th>
-          <th>DISTRITO</th>
-          <th>ESTADO</th>
-          <th>ÍTEMS</th>
-        </tr>
-      </thead>
-      <tbody id="tabla-body"></tbody>
-    </table>
-  `;
-
-  wrap.innerHTML = '';
-  wrap.appendChild(tabla);
-
-  const tbody = $('#tabla-body');
-  pagina.forEach((row, i) => {
+      <thead><tr>
+        <th>#</th><th>Cód</th><th>Unidad Ejecutora</th><th>Sector</th>
+        <th>Departamento</th><th>Provincia</th><th>Distrito</th><th>Estado</th><th>Ítems</th>
+      </tr></thead>
+      <tbody id="tbody"></tbody>
+    </table></div>`;
+  const tbody = $('#tbody');
+  pag.forEach((r,i) => {
     const tr = document.createElement('tr');
     tr.innerHTML = `
-      <td style="color:#888;font-size:12px">${inicio + i + 1}</td>
-      <td style="font-size:11px;color:#888">${row.codUE || '—'}</td>
-      <td class="td-ue" title="${row.ue}">${row.ue}</td>
-      <td style="font-size:12px;color:#5a6a7e">${row.sector || '—'}</td>
-      <td style="font-size:12px">${row.departamento || '—'}</td>
-      <td style="font-size:12px">${row.provincia || '—'}</td>
-      <td style="font-size:12px">${row.distrito || '—'}</td>
-      <td>${badgeEstado(row.estado)}</td>
-      <td class="td-items">${numFmt(row.items)}</td>
-    `;
+      <td class="td-n">${ini+i+1}</td>
+      <td class="td-cod">${r.codUE||'—'}</td>
+      <td class="td-ue" title="${r.ue}">${r.ue}</td>
+      <td class="td-s">${r.sector||'—'}</td>
+      <td class="td-s">${r.departamento||'—'}</td>
+      <td class="td-s">${r.provincia||'—'}</td>
+      <td class="td-s">${r.distrito||'—'}</td>
+      <td>${badge(r.estado)}</td>
+      <td class="td-it">${fmt(r.items)}</td>`;
     tbody.appendChild(tr);
   });
-
-  renderPaginacion(data.length);
+  renderPag(data.length);
 }
 
-function renderPaginacion(total) {
-  const totalPags = Math.ceil(total / APP.itemsPorPagina);
-  const wrap = $('#paginacion');
-  wrap.innerHTML = '';
-  if (totalPags <= 1) return;
-
-  const info = document.createElement('span');
-  info.className = 'pag-info';
-  info.textContent = `${numFmt(total)} registros`;
-  wrap.appendChild(info);
-
-  function addBtn(label, page, disabled = false, active = false) {
-    const btn = document.createElement('button');
-    btn.className = 'pag-btn' + (active ? ' active' : '');
-    btn.textContent = label;
-    btn.disabled = disabled;
-    btn.addEventListener('click', () => {
-      APP.paginaActual = page;
-      renderTablaUE(APP.dataTabla);
-      wrap.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    });
-    wrap.appendChild(btn);
-  }
-
-  addBtn('«', 1, APP.paginaActual === 1);
-  addBtn('‹', APP.paginaActual - 1, APP.paginaActual === 1);
-
-  const start = Math.max(1, APP.paginaActual - 2);
-  const end   = Math.min(totalPags, start + 4);
-  for (let p = start; p <= end; p++) addBtn(p, p, false, p === APP.paginaActual);
-
-  addBtn('›', APP.paginaActual + 1, APP.paginaActual === totalPags);
-  addBtn('»', totalPags, APP.paginaActual === totalPags);
+function renderPag(total) {
+  const pages = Math.ceil(total/APP.perPag);
+  const wrap  = $('#paginacion');
+  wrap.innerHTML = `<span class="pag-info">${fmt(total)} registros</span>`;
+  if (pages<=1) return;
+  const add = (lbl, pg, dis=false, act=false) => {
+    const b = document.createElement('button');
+    b.className='pag-btn'+(act?' active':'');
+    b.textContent=lbl; b.disabled=dis;
+    b.onclick=()=>{ APP.pagina=pg; renderTabla(APP.dataTabla); };
+    wrap.appendChild(b);
+  };
+  add('«',1, APP.pagina===1);
+  add('‹',APP.pagina-1, APP.pagina===1);
+  const s=Math.max(1,APP.pagina-2), e=Math.min(pages,s+4);
+  for(let p=s;p<=e;p++) add(p,p,false,p===APP.pagina);
+  add('›',APP.pagina+1,APP.pagina===pages);
+  add('»',pages,APP.pagina===pages);
 }
 
-function updateDetalleTitulo() {
+function updateDetalleTit() {
   const el = $('#detalle-titulo');
-  if (!el) return;
-  let txt = 'Todas las Unidades Ejecutoras';
-  if (APP.filtroEstado) txt = `UEs — ${APP.filtroEstado}`;
-  if (APP.geo.region)    txt += ` · ${APP.geo.region}`;
-  if (APP.geo.provincia) txt += ` › ${APP.geo.provincia}`;
-  if (APP.geo.distrito)  txt += ` › ${APP.geo.distrito}`;
-  txt += ` (${numFmt(APP.dataTabla.length)})`;
-  el.textContent = txt;
+  if(!el) return;
+  let t = 'Todas las UEs';
+  if(APP.filtroEstado) t = APP.filtroEstado;
+  if(APP.geo.region)   t += ' · '+APP.geo.region;
+  if(APP.geo.provincia)t += ' › '+APP.geo.provincia;
+  if(APP.geo.distrito) t += ' › '+APP.geo.distrito;
+  t += ` (${fmt(APP.dataTabla.length)})`;
+  el.textContent = t;
 }
 
 function initFiltrosEstado() {
   const wrap = $('#filtros-estado');
-  if (!wrap) return;
+  if(!wrap) return;
   wrap.innerHTML = '';
-
-  const todos = document.createElement('button');
-  todos.className = 'filtro-btn active';
-  todos.textContent = 'Todos';
-  todos.dataset.estado = '';
-  wrap.appendChild(todos);
-
-  ESTADO_ORDER.forEach(nombre => {
-    const cfg = ESTADOS_CONFIG[nombre];
-    const btn = document.createElement('button');
-    btn.className = 'filtro-btn';
-    btn.textContent = `${cfg.emoji} ${nombre}`;
-    btn.dataset.estado = nombre;
-    wrap.appendChild(btn);
-  });
-
-  wrap.addEventListener('click', (e) => {
-    const btn = e.target.closest('.filtro-btn');
-    if (!btn) return;
-    $$('.filtro-btn', wrap).forEach(b => b.classList.remove('active'));
-    btn.classList.add('active');
-    APP.filtroEstado = btn.dataset.estado || null;
-    APP.paginaActual = 1;
-    renderTablaUE(APP.dataTabla.filter(row =>
-      !APP.filtroEstado || row.estado === APP.filtroEstado
-    ));
+  const addBtn = (lbl, val) => {
+    const b=document.createElement('button');
+    b.className='fbtn'+(val===''?' active':'');
+    b.textContent=lbl; b.dataset.e=val;
+    wrap.appendChild(b);
+  };
+  addBtn('Todos','');
+  E_ORDER.forEach(n=>{ const c=ESTADOS_CFG[n]; addBtn(c.emoji+' '+n, n); });
+  wrap.addEventListener('click', e=>{
+    const b=e.target.closest('.fbtn');
+    if(!b) return;
+    $$('.fbtn',wrap).forEach(x=>x.classList.remove('active'));
+    b.classList.add('active');
+    APP.filtroEstado = b.dataset.e || null;
+    APP.pagina=1;
+    if(APP.filtroEstado) renderTabla(APP.dataTabla.filter(r=>r.estado===APP.filtroEstado));
+    else renderTabla(APP.dataTabla);
   });
 }
 
-function setFiltroEstadoBtn(estado) {
-  const wrap = $('#filtros-estado');
-  if (!wrap) return;
-  $$('.filtro-btn', wrap).forEach(b => {
-    b.classList.toggle('active', b.dataset.estado === estado);
-  });
-}
-
-// ── VISTA: BÚSQUEDA ──────────────────────────────────────────
+/* ── BÚSQUEDA OPTIMIZADA ──────────────────────────────────── */
 function initBusqueda() {
-  const input = $('#busqueda-input');
-  const results = $('#busqueda-results');
-  if (!input || input.dataset.init) return;
-  input.dataset.init = '1';
+  const input  = $('#busqueda-input');
+  const wrap   = $('#busqueda-results');
+  if(!input||input.dataset.ok) return;
+  input.dataset.ok='1';
 
-  let timer;
   input.addEventListener('input', () => {
-    clearTimeout(timer);
+    clearTimeout(APP.searchTimer);
     const q = input.value.trim();
-    if (q.length < 2) { results.classList.remove('show'); return; }
-    timer = setTimeout(() => buscarUE(q), 350);
+    if(q.length<2) { wrap.classList.remove('show'); return; }
+    wrap.innerHTML='<div class="search-loading">🔍 Buscando...</div>';
+    wrap.classList.add('show');
+    APP.searchTimer = setTimeout(()=>doSearch(q), 300);
   });
-
-  input.addEventListener('blur', () => {
-    setTimeout(() => results.classList.remove('show'), 200);
-  });
+  input.addEventListener('blur', ()=>{ setTimeout(()=>wrap.classList.remove('show'),180); });
 }
 
-async function buscarUE(q) {
-  const results = $('#busqueda-results');
-  results.innerHTML = '<div style="padding:16px;text-align:center;color:#888">🔍 Buscando...</div>';
-  results.classList.add('show');
-
+async function doSearch(q) {
+  const wrap = $('#busqueda-results');
   try {
     const data = await DATA.buscar(q);
-    renderBusquedaResults(data);
-  } catch (e) {
-    results.innerHTML = `<div style="padding:16px;color:#c0392b">Error: ${e.message}</div>`;
+    if(!data.length) {
+      wrap.innerHTML='<div class="search-empty">Sin resultados para "'+q+'"</div>';
+      return;
+    }
+    wrap.innerHTML='';
+    data.forEach(r => {
+      const d=document.createElement('div');
+      d.className='search-item';
+      d.innerHTML=`
+        <div class="si-left">
+          <div class="si-ue">${highlight(r.ue,q)}</div>
+          <div class="si-meta">${r.codUE?'#'+r.codUE+' · ':''}${r.sector} · ${r.departamento}${r.provincia?' / '+r.provincia:''}</div>
+        </div>
+        <div class="si-right">${badge(r.estado)}<span class="si-items">${fmt(r.items)} ítems</span></div>`;
+      d.addEventListener('click',()=>{
+        APP.geo.region = r.departamento||null;
+        APP.filtroEstado = null;
+        // Ir a detalle y buscar esa UE
+        APP.dataTabla = [r];
+        setVista('detalle');
+        renderTabla([r]);
+        $('#detalle-titulo').textContent = r.ue;
+        wrap.classList.remove('show');
+      });
+      wrap.appendChild(d);
+    });
+  } catch(e) {
+    wrap.innerHTML=`<div class="search-empty">Error: ${e.message}</div>`;
   }
 }
 
-function renderBusquedaResults(data) {
-  const results = $('#busqueda-results');
-  if (!data.length) {
-    results.innerHTML = '<div class="empty-state" style="padding:20px"><span>🔍</span><p>Sin resultados</p></div>';
-    return;
-  }
-
-  results.innerHTML = '';
-  data.forEach(row => {
-    const div = document.createElement('div');
-    div.className = 'busqueda-result-item';
-    div.innerHTML = `
-      <div>
-        <div class="bri-nombre">${row.ue}</div>
-        <div class="bri-meta">${row.codUE ? 'Cod: ' + row.codUE + ' · ' : ''}${row.sector} · ${row.departamento} / ${row.provincia} / ${row.distrito}</div>
-      </div>
-      <div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px">
-        ${badgeEstado(row.estado)}
-        <span style="font-size:11px;color:#888">${numFmt(row.items)} ítems</span>
-      </div>
-    `;
-    results.appendChild(div);
-  });
+function highlight(text, q) {
+  if(!q) return text;
+  const re = new RegExp('('+q.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+')', 'gi');
+  return text.replace(re,'<mark>$1</mark>');
 }
 
-// ── BOTÓN VER MAPA ───────────────────────────────────────────
-function initMapaBtn() {
-  const btn = $('#btn-ver-mapa');
-  if (btn) btn.addEventListener('click', () => setVista('mapa'));
+function focusBusqueda() {
+  setTimeout(()=>$('#busqueda-input')?.focus(), 100);
 }
 
-// ── INIT GENERAL ─────────────────────────────────────────────
-document.addEventListener('DOMContentLoaded', () => {
-  initNav();
-  initFiltrosEstado();
-  initMapaBtn();
-  initBusqueda();
-
-  // Init mapa SVG
-  MAPA.init('mapa-svg-container', (regionId, regionNombre) => {
-    APP.geo.region = regionId;
-    APP.geo.provincia = null;
-    APP.geo.distrito = null;
-    cargarProvincias(regionId);
-    updateBreadcrumb();
-  });
-
+/* ── INIT ─────────────────────────────────────────────────── */
+document.addEventListener('DOMContentLoaded', async () => {
   // Timestamp
   const ts = $('#ts');
-  if (ts) ts.textContent = new Date().toLocaleString('es-PE');
+  if(ts) ts.textContent = new Date().toLocaleString('es-PE');
 
-  // Cargar datos al inicio directamente
-  cargarResumen();
+  initNav();
+  initCombos();
+  initFiltrosEstado();
+  initBusqueda();
+
+  // Botón ir a mapa desde métrica
+  $('#btn-ver-mapa')?.addEventListener('click', ()=>setVista('mapa'));
+
+  // Botón ver detalle desde mapa
+  $('#btn-ver-det-geo')?.addEventListener('click', ()=>{
+    APP.filtroEstado=null; APP.pagina=1;
+    setVista('detalle'); cargarDetalle();
+  });
+
+  // MAPA SVG (init en blank)
+  MAPA.init('mapa-svg-container', (depId, depNombre, info) => {
+    APP.geo.region = depId; APP.geo.provincia=null; APP.geo.distrito=null;
+    mostrarDetalleMapaPanel(info);
+    renderMapaSidebar(APP.regionesData, depId);
+    // Sincronizar combo
+    const cr=$('#combo-region');
+    if(cr) { cr.value=depId; cr.dispatchEvent(new Event('change')); }
+  });
+
+  // Cargar resumen + regiones en paralelo
+  showLoad('Iniciando sistema...');
+  try {
+    const [resumen, regiones] = await Promise.all([DATA.getResumen(), DATA.getRegiones()]);
+    APP.resumenData = resumen;
+    APP.regionesData = regiones;
+    renderResumen(resumen);
+    // Disparar evento para llenar combo región
+    document.dispatchEvent(new CustomEvent('regionesLoaded', { detail: regiones }));
+  } catch(e) {
+    console.error(e);
+    $('#onpe-bars')?.appendChild(errEl('Error cargando datos: '+e.message));
+  } finally { hideLoad(); }
 });

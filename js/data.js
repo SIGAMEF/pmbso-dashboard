@@ -1,51 +1,33 @@
-/* ============================================================
-   data.js — Capa de datos PMBSO 2027-2029
-   URL del Apps Script integrada directamente
-   ============================================================ */
-
+/* data.js — PMBSO capa de datos optimizada */
 const DATA = (() => {
-  // URL del Web App de Apps Script (fija — no requiere configuración)
-  const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbykkBOCgsaZGYz2jz09FtTUTDcrNIafFBTWF1S_gRdeV-LcIQ1LpD9hE17nzFESp7kD/exec';
+  const URL_BASE = 'https://script.google.com/macros/s/AKfycbykkBOCgsaZGYz2jz09FtTUTDcrNIafFBTWF1S_gRdeV-LcIQ1LpD9hE17nzFESp7kD/exec';
+  const TTL = 8 * 60 * 1000;
+  const mem = {};
 
-  // Cache en memoria con TTL de 5 minutos
-  const cache = {};
-  const CACHE_TTL = 5 * 60 * 1000;
-
-  function cache_clear() { Object.keys(cache).forEach(k => delete cache[k]); }
-
-  // ── Llamada base con caché ────────────────────────────────
-  async function call(params) {
-    const key = JSON.stringify(params);
-    const now = Date.now();
-
-    // Retornar del caché si es válido
-    if (cache[key] && (now - cache[key].ts) < CACHE_TTL) {
-      return cache[key].data;
-    }
-
-    const url = new URL(SCRIPT_URL);
-    Object.entries(params).forEach(([k, v]) => url.searchParams.set(k, v));
-
-    const res = await fetch(url.toString(), {
-      method: 'GET',
-      redirect: 'follow',
-      cache: 'no-store'
-    });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const data = await res.json();
-    if (data.error) throw new Error(data.error);
-
-    cache[key] = { data, ts: now };
-    return data;
+  async function req(p) {
+    const k = JSON.stringify(p);
+    const n = Date.now();
+    if (mem[k] && n - mem[k].t < TTL) return mem[k].d;
+    const u = new URL(URL_BASE);
+    Object.entries(p).forEach(([a,b]) => u.searchParams.set(a,b));
+    const ctrl = new AbortController();
+    const tid  = setTimeout(() => ctrl.abort(), 25000);
+    const r = await fetch(u.toString(), { redirect:'follow', signal: ctrl.signal });
+    clearTimeout(tid);
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const d = await r.json();
+    if (d.error) throw new Error(d.error);
+    mem[k] = { d, t: n };
+    return d;
   }
 
-  // ── API pública ───────────────────────────────────────────
-  async function getResumen()                     { return call({ action: 'resumen' }); }
-  async function getRegiones()                    { return call({ action: 'regiones' }); }
-  async function getProvincias(region)            { return call({ action: 'provincias', region }); }
-  async function getDistritos(region, provincia)  { return call({ action: 'distritos', region, provincia }); }
-  async function getDetalle(filtros = {})         { return call({ action: 'detalle', ...filtros }); }
-  async function buscar(q)                        { return call({ action: 'buscar', q }); }
+  const getResumen    = ()                  => req({ action:'resumen' });
+  const getRegiones   = ()                  => req({ action:'regiones' });
+  const getProvincias = (r)                 => req({ action:'provincias', region:r });
+  const getDistritos  = (r,p)               => req({ action:'distritos', region:r, provincia:p });
+  const getDetalle    = (f={})              => req({ action:'detalle', ...f });
+  const buscar        = (q)                 => req({ action:'buscar', q });
+  const preload       = ()                  => Promise.allSettled([getResumen(), getRegiones()]);
 
-  return { getResumen, getRegiones, getProvincias, getDistritos, getDetalle, buscar, cache_clear };
+  return { getResumen, getRegiones, getProvincias, getDistritos, getDetalle, buscar, preload };
 })();
